@@ -1,0 +1,221 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --studio-bg: #0B0F17;
+  --studio-panel: #111827;
+  --studio-panel-2: #161F30;
+  --studio-border: rgba(148, 163, 184, 0.16);
+  --studio-accent: #F59E0B;
+  --studio-accent-hover: #FBBF24;
+  --studio-cyan: #22D3EE;
+  --studio-text: #F1F5F9;
+  --studio-muted: #94A3B8;
+  accent-color: #F59E0B;
+  scrollbar-color: #334155 #0B0F17;
+}
+
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #334155;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #0B0F17;
+  }
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+  background-color: var(--studio-bg);
+  color: var(--studio-text);
+  font-family:
+    'Noto Sans Thai',
+    'Sarabun',
+    'Sukhumvit Set',
+    'Thonburi',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+:where(a:any-link, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--studio-cyan);
+  outline-offset: 2px;
+}
+
+/* Accessible selected tab indicator (shape + color, never color alone) */
+[role="tab"] {
+  position: relative;
+}
+
+[role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 3px solid var(--studio-accent);
+}
+
+/* Fallback for older browsers without accent-color support */
+@supports not (accent-color: #F59E0B) {
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+  }
+
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 8px;
+    background: #334155;
+    border-radius: 9999px;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    margin-top: -6px;
+    border-radius: 9999px;
+    background: var(--studio-accent);
+    cursor: pointer;
+  }
+
+  input[type="checkbox"] {
+    accent-color: var(--studio-accent);
+  }
+
+  progress {
+    -webkit-appearance: none;
+    appearance: none;
+    border: none;
+    background: #1E293B;
+    border-radius: 9999px;
+    overflow: hidden;
+  }
+
+  progress::-webkit-progress-bar {
+    background: #1E293B;
+    border-radius: 9999px;
+  }
+
+  progress::-webkit-progress-value {
+    background: var(--studio-accent);
+    border-radius: 9999px;
+  }
+}
+
+/* Smooth modern range sliders styled consistently on touch/iPad */
+input[type="range"].studio-slider {
+  width: 100%;
+  min-height: 36px;
+  cursor: pointer;
+  accent-color: var(--studio-accent);
+}
+
+progress.studio-progress {
+  width: 100%;
+  height: 12px;
+  border-radius: 9999px;
+  overflow: hidden;
+  accent-color: var(--studio-accent);
+}
+
+/* Checkerboard transparency grid for transparent stage & 2ds PNG previews */
+.checkerboard-bg {
+  background-color: #1E293B;
+  background-image:
+    linear-gradient(45deg, #334155 25%, transparent 25%),
+    linear-gradient(-45deg, #334155 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #334155 75%),
+    linear-gradient(-45deg, transparent 75%, #334155 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+
+/* Container-query sizing so 62px @ 1080px subtitle scales proportionally on every viewport */
+.stage-frame-container {
+  container-type: inline-size;
+}
+
+.thai-karaoke-preview {
+  /* 62px / 1080px = 5.7407% */
+  font-size: clamp(13px, 5.74cqw, 62px);
+  line-height: 1.32;
+  font-weight: 800;
+  text-shadow:
+    -2px -2px 0 #0A0A0F,
+    2px -2px 0 #0A0A0F,
+    -2px 2px 0 #0A0A0F,
+    2px 2px 0 #0A0A0F,
+    0 4px 12px rgba(0, 0, 0, 0.85);
+}
+
+.studio-surface {
+  background-color: var(--studio-panel);
+  border: 1px solid var(--studio-border);
+}
+
+.studio-surface-elevated {
+  background-color: var(--studio-panel-2);
+  border: 1px solid var(--studio-border);
+}
+
+/* Visually hidden accessible utility */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Scrollable tablist without visible scrollbars */
+.tablist-scroll {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: inline proximity;
+  scrollbar-width: none;
+}
+
+.tablist-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+dialog::backdrop {
+  background: rgba(5, 8, 15, 0.78);
+  backdrop-filter: blur(4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

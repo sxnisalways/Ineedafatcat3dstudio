@@ -1,0 +1,25 @@
+{
+  "name": "Ineedafatcat 3D Director Studio",
+  "short_name": "FatCat 3D Studio",
+  "description": "เครื่องมือย่อไฟล์ GLB, เวทีจัดมุมกล้อง 9:16 และส่งออกงาน 3ds / 2ds สำหรับช่อง Ineedafatcat",
+  "lang": "th",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0B0F17",
+  "theme_color": "#0B0F17",
+  "icons": [
+    {
+      "src": "/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

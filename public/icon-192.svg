@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192">
+  <rect width="192" height="192" rx="40" fill="#0B0F17"/>
+  <rect x="10" y="10" width="172" height="172" rx="34" fill="#111827" stroke="#22D3EE" stroke-opacity="0.35" stroke-width="3"/>
+  <polygon points="50,76 62,38 84,64" fill="#F59E0B" stroke="#0A0A0F" stroke-width="4" stroke-linejoin="round"/>
+  <polygon points="142,76 130,38 108,64" fill="#F59E0B" stroke="#0A0A0F" stroke-width="4" stroke-linejoin="round"/>
+  <ellipse cx="96" cy="108" rx="54" ry="44" fill="#F59E0B" stroke="#0A0A0F" stroke-width="5"/>
+  <ellipse cx="96" cy="122" rx="28" ry="20" fill="#FEF3C7"/>
+  <circle cx="75" cy="100" r="6" fill="#0A0A0F"/>
+  <circle cx="117" cy="100" r="6" fill="#0A0A0F"/>
+  <polygon points="90,111 102,111 96,118" fill="#0A0A0F"/>
+  <path d="M84 123 Q96 131 108 123" fill="none" stroke="#0A0A0F" stroke-width="4" stroke-linecap="round"/>
+  <path d="M40 105 L60 108 M40 116 L60 115 M152 105 L132 108 M152 116 L132 115" stroke="#22D3EE" stroke-width="3.5" stroke-linecap="round"/>
+  <text x="96" y="171" text-anchor="middle" font-family="system-ui, sans-serif" font-size="16" font-weight="800" fill="#22D3EE">3D 9:16</text>
+</svg>
