@@ -4,6 +4,54 @@ import { DRIVE_LIMIT_MB } from '../constants/studio';
 import type { DriveLimitStatus, GlbForensicReport } from '../types/studio';
 
 const BYTES_PER_MB = 1024 * 1024;
+export const GLB_MAGIC = 0x46546c67; // ASCII "glTF" little-endian
+
+export function validateGlbFileHeader(
+  fileName: string,
+  bytes: Uint8Array
+): { ok: true } | { ok: false; reason: string } {
+  if (!fileName.toLowerCase().endsWith('.glb')) {
+    return {
+      ok: false,
+      reason: 'กรุณาเลือกไฟล์นามสกุล .glb เท่านั้น (glTF Binary)',
+    };
+  }
+  if (bytes.byteLength < 12) {
+    return {
+      ok: false,
+      reason: 'ไฟล์ .glb ไม่สมบูรณ์ (ขนาดเล็กกว่า 12 ไบต์)',
+    };
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, 12);
+  const magic = view.getUint32(0, true);
+  const version = view.getUint32(4, true);
+  if (magic !== GLB_MAGIC || version !== 2) {
+    return {
+      ok: false,
+      reason: 'ไฟล์นี้ไม่ใช่ glTF Binary v2 (.glb) ที่ถูกต้อง (Magic Header ไม่ตรง)',
+    };
+  }
+  return { ok: true };
+}
+
+export async function validateGlbFile(
+  file: File
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!file.name.toLowerCase().endsWith('.glb')) {
+    return {
+      ok: false,
+      reason: 'กรุณาเลือกไฟล์นามสกุล .glb เท่านั้น (glTF Binary)',
+    };
+  }
+  if (file.size < 12) {
+    return {
+      ok: false,
+      reason: 'ไฟล์ .glb ไม่สมบูรณ์ (ขนาดเล็กกว่า 12 ไบต์)',
+    };
+  }
+  const headerBuffer = await file.slice(0, 12).arrayBuffer();
+  return validateGlbFileHeader(file.name, new Uint8Array(headerBuffer));
+}
 
 export function getDriveLimitBadge(fileSizeBytes: number): {
   status: DriveLimitStatus;

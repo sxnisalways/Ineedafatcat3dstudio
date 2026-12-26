@@ -5,12 +5,24 @@ import {
   DEFAULT_INK_OUTLINE_SETTINGS,
   DEFAULT_LIGHTING_SETTINGS,
   DEFAULT_OVERLAY_SETTINGS,
+  DUAL_SLOT_X,
+  SINGLE_SLOT_POSITION,
   createInitialSlotState,
 } from './constants/studio';
 import { deleteAsset, listAssets, saveAsset } from './lib/assetDb';
+import {
+  clearDriveBridgeConfig,
+  loadDriveBridgeConfig,
+  saveDriveBridgeConfig,
+  shareFileViaWebShare,
+  uploadToDriveBridge,
+  type DriveBridgeConfig,
+} from './lib/driveBridge';
+import { validateGlbFile } from './lib/glbForensics';
 import { optimizerClient } from './lib/optimizerClient';
 import { safeRevokeObjectURL } from './lib/threeDisposal';
 import { DirectorStageModule } from './components/DirectorStageModule';
+import { DriveSettingsModal } from './components/DriveSettingsModal';
 import { ExporterModule } from './components/ExporterModule';
 import { Header } from './components/Header';
 import { LocalLibraryModal } from './components/LocalLibraryModal';
@@ -33,10 +45,54 @@ import type {
   ToastTone,
 } from './types/studio';
 
+function applySlotLoad(
+  prev: [CharacterSlotState, CharacterSlotState],
+  slot: SlotId,
+  patch: Partial<CharacterSlotState>
+): [CharacterSlotState, CharacterSlotState] {
+  const targetIdx = slot === 'A' ? 0 : 1;
+  const otherIdx = slot === 'A' ? 1 : 0;
+  const otherSlot: SlotId = slot === 'A' ? 'B' : 'A';
+  const other = prev[otherIdx];
+  const otherOccupied = other.sourceType !== 'empty';
+
+  const nextTarget: CharacterSlotState = {
+    ...prev[targetIdx],
+    ...patch,
+    transform: otherOccupied
+      ? {
+          position: [DUAL_SLOT_X[slot], 0, 0],
+          rotationDeg: [0, slot === 'A' ? 10 : -14, 0],
+          scale: 1.0,
+        }
+      : {
+          position: [...SINGLE_SLOT_POSITION],
+          rotationDeg: [0, 0, 0],
+          scale: 1.0,
+        },
+  };
+
+  let nextOther = other;
+  if (otherOccupied && Math.abs(other.transform.position[0]) < 0.001) {
+    nextOther = {
+      ...other,
+      transform: {
+        ...other.transform,
+        position: [DUAL_SLOT_X[otherSlot], other.transform.position[1], other.transform.position[2]],
+      },
+    };
+  }
+
+  return slot === 'A' ? [nextTarget, nextOther] : [nextOther, nextTarget];
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<StudioTabId>('optimizer');
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryAssets, setLibraryAssets] = useState<LibraryAssetRecord[]>([]);
+  const [driveConfig, setDriveConfig] = useState<DriveBridgeConfig>(() => loadDriveBridgeConfig());
+  const [driveModalOpen, setDriveModalOpen] = useState(false);
+  const [driveModalPrompt, setDriveModalPrompt] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const stageRef = useRef<StageCanvasHandle | null>(null);
@@ -115,7 +171,7 @@ export function App() {
         sourceType: 'demo_host',
         name: 'Host ตัวอย่าง',
         transform: {
-          position: [-0.36, 0, 0],
+          position: [DUAL_SLOT_X.A, 0, 0],
           rotationDeg: [0, 12, 0],
           scale: 1.0,
         },
@@ -126,7 +182,7 @@ export function App() {
         sourceType: 'demo_cat',
         name: 'Fat Orange Cat ตัวอย่าง',
         transform: {
-          position: [0.46, 0, 0.16],
+          position: [DUAL_SLOT_X.B, 0, 0.14],
           rotationDeg: [0, -16, 0],
           scale: 1.0,
         },
@@ -139,21 +195,22 @@ export function App() {
   const handleLoadDemoSlot = useCallback(
     (slot: SlotId, kind: 'demo_host' | 'demo_cat') => {
       const tok = (loadTokenCounter.current += 1);
-      updateSlot(slot, (prev) => ({
-        ...prev,
-        sourceType: kind,
-        name: kind === 'demo_host' ? 'Host ตัวอย่าง' : 'Fat Orange Cat ตัวอย่าง',
-        glbBytes: undefined,
-        assetId: undefined,
-        visible: true,
-        loadToken: tok,
-      }));
+      setSlots((prev) =>
+        applySlotLoad(prev, slot, {
+          sourceType: kind,
+          name: kind === 'demo_host' ? 'Host ตัวอย่าง' : 'Fat Orange Cat ตัวอย่าง',
+          glbBytes: undefined,
+          assetId: undefined,
+          visible: true,
+          loadToken: tok,
+        })
+      );
       notify(
         `โหลด${kind === 'demo_host' ? 'Host ตัวอย่าง' : 'แมวส้มตัวอย่าง'}เข้า Slot ${slot} แล้ว`,
         'success'
       );
     },
-    [updateSlot, notify]
+    [notify]
   );
 
   const handleSendToStage = useCallback(
@@ -161,56 +218,79 @@ export function App() {
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
       const tok = (loadTokenCounter.current += 1);
-      updateSlot(slot, (prev) => ({
-        ...prev,
-        sourceType: 'uploaded',
-        name: fileName,
-        glbBytes: copy,
-        visible: true,
-        loadToken: tok,
-      }));
+      setSlots((prev) =>
+        applySlotLoad(prev, slot, {
+          sourceType: 'uploaded',
+          name: fileName,
+          glbBytes: copy,
+          assetId: undefined,
+          visible: true,
+          loadToken: tok,
+        })
+      );
       setActiveTab('stage');
       notify(`ส่ง "${fileName}" เข้าเวที 9:16 Slot ${slot} แล้ว`, 'success');
     },
-    [updateSlot, notify]
+    [notify]
   );
 
   const handleUploadSlotGlb = useCallback(
     async (slot: SlotId, file: File) => {
-      if (!file.name.toLowerCase().endsWith('.glb')) {
-        notify('กรุณาเลือกไฟล์นามสกุล .glb เท่านั้น', 'warning');
+      const check = await validateGlbFile(file);
+      if (!check.ok) {
+        notify(check.reason, 'warning');
         return;
       }
       try {
         const buffer = await file.arrayBuffer();
         const bytes = new Uint8Array(buffer);
         const tok = (loadTokenCounter.current += 1);
-        updateSlot(slot, (prev) => ({
-          ...prev,
-          sourceType: 'uploaded',
-          name: file.name,
-          glbBytes: bytes,
-          visible: true,
-          loadToken: tok,
-        }));
+        setSlots((prev) =>
+          applySlotLoad(prev, slot, {
+            sourceType: 'uploaded',
+            name: file.name,
+            glbBytes: bytes,
+            assetId: undefined,
+            visible: true,
+            loadToken: tok,
+          })
+        );
         notify(`โหลด "${file.name}" เข้า Slot ${slot} สำเร็จ`, 'success');
       } catch {
         notify('อ่านไฟล์ GLB ไม่สำเร็จ', 'error');
       }
     },
-    [updateSlot, notify]
+    [notify]
   );
 
   const handleClearSlot = useCallback(
     (slot: SlotId) => {
       const tok = (loadTokenCounter.current += 1);
-      updateSlot(slot, () => ({
-        ...createInitialSlotState(slot),
-        loadToken: tok,
-      }));
+      setSlots((prev) => {
+        const otherIdx = slot === 'A' ? 1 : 0;
+        const otherSlot: SlotId = slot === 'A' ? 'B' : 'A';
+        const cleared: CharacterSlotState = {
+          ...createInitialSlotState(slot),
+          loadToken: tok,
+        };
+        let other = prev[otherIdx];
+        if (
+          other.sourceType !== 'empty' &&
+          Math.abs(other.transform.position[0] - DUAL_SLOT_X[otherSlot]) < 0.001
+        ) {
+          other = {
+            ...other,
+            transform: {
+              ...other.transform,
+              position: [0, other.transform.position[1], other.transform.position[2]],
+            },
+          };
+        }
+        return slot === 'A' ? [cleared, other] : [other, cleared];
+      });
       notify(`ลบโมเดลและคืนหน่วยความจำ Slot ${slot} แล้ว`, 'info');
     },
-    [updateSlot, notify]
+    [notify]
   );
 
   const handleSlotAnimationMeta = useCallback(
@@ -275,19 +355,20 @@ export function App() {
     (asset: LibraryAssetRecord, slot: SlotId) => {
       const bytes = new Uint8Array(asset.bytes.slice(0));
       const tok = (loadTokenCounter.current += 1);
-      updateSlot(slot, (prev) => ({
-        ...prev,
-        sourceType: 'library',
-        name: asset.name,
-        glbBytes: bytes,
-        assetId: asset.id,
-        visible: true,
-        loadToken: tok,
-      }));
+      setSlots((prev) =>
+        applySlotLoad(prev, slot, {
+          sourceType: 'library',
+          name: asset.name,
+          glbBytes: bytes,
+          assetId: asset.id,
+          visible: true,
+          loadToken: tok,
+        })
+      );
       setActiveTab('stage');
       notify(`โหลด "${asset.name}" จากคลังเข้าเวที Slot ${slot} แล้ว`, 'success');
     },
-    [updateSlot, notify]
+    [notify]
   );
 
   const handleDeleteLibraryAsset = useCallback(
@@ -301,6 +382,76 @@ export function App() {
       }
     },
     [refreshLibrary, notify]
+  );
+
+  const handleSaveDriveConfig = useCallback(
+    (next: DriveBridgeConfig) => {
+      saveDriveBridgeConfig(next);
+      setDriveConfig(next);
+      setDriveModalPrompt(null);
+      notify('บันทึกการตั้งค่า Google Drive Bridge เรียบร้อยแล้ว', 'success');
+    },
+    [notify]
+  );
+
+  const handleClearDriveConfig = useCallback(() => {
+    clearDriveBridgeConfig();
+    setDriveConfig({ bridgeUrl: '', secretToken: '' });
+    notify('ล้างการตั้งค่า Google Drive Bridge แล้ว', 'info');
+  }, [notify]);
+
+  const handleShareToDrive = useCallback(
+    async (blob: Blob, filename: string, mimeType: string) => {
+      const res = await shareFileViaWebShare(blob, filename, mimeType);
+      if (res.shared) {
+        notify(`ส่ง "${filename}" ผ่านหน้าต่างแชร์เรียบร้อยแล้ว`, 'success');
+        return;
+      }
+      if (res.cancelled) return;
+      if (res.unsupported) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        notify(
+          'เบราว์เซอร์นี้ไม่รองรับ Share Sheet โดยตรง ระบบจึงดาวน์โหลดไฟล์ให้แทน',
+          'info'
+        );
+        return;
+      }
+      notify(res.error || 'แชร์ไฟล์ไป Google Drive ไม่สำเร็จ', 'error');
+    },
+    [notify]
+  );
+
+  const handleDirectSaveToDrive = useCallback(
+    async (blob: Blob, filename: string, mimeType: string): Promise<boolean> => {
+      if (!driveConfig.bridgeUrl.trim()) {
+        setDriveModalPrompt(
+          'กรุณาตั้งค่า Google Apps Script Web App URL ก่อนใช้งานปุ่ม "เซฟลง Drive ทันที" (ใช้เวลาติดตั้งประมาณ 60 วินาที)'
+        );
+        setDriveModalOpen(true);
+        return false;
+      }
+      const res = await uploadToDriveBridge(
+        driveConfig.bridgeUrl,
+        blob,
+        filename,
+        mimeType,
+        driveConfig.secretToken
+      );
+      if (res.ok) {
+        notify(`อัปโหลด "${filename}" ขึ้น Google Drive (3D_Master_Assets) สำเร็จ`, 'success');
+        return true;
+      }
+      notify(res.error || 'อัปโหลดขึ้น Google Drive ไม่สำเร็จ', 'error');
+      return false;
+    },
+    [driveConfig.bridgeUrl, driveConfig.secretToken, notify]
   );
 
   const handleCaptureMultiAngle = useCallback(
@@ -324,6 +475,11 @@ export function App() {
         onSelectTab={setActiveTab}
         libraryCount={libraryAssets.length}
         onOpenLibrary={() => setLibraryOpen(true)}
+        driveConfigured={Boolean(driveConfig.bridgeUrl.trim())}
+        onOpenDriveSettings={() => {
+          setDriveModalPrompt(null);
+          setDriveModalOpen(true);
+        }}
       />
 
       <main className="flex-1">
@@ -336,6 +492,8 @@ export function App() {
           <OptimizerModule
             onSaveToLibrary={handleSaveToLibrary}
             onSendToStage={handleSendToStage}
+            onShareToDrive={handleShareToDrive}
+            onDirectSaveToDrive={handleDirectSaveToDrive}
             onNotify={notify}
           />
         </div>
@@ -385,12 +543,14 @@ export function App() {
             slots={slots}
             onCaptureMultiAngle={handleCaptureMultiAngle}
             onGetLiveCamera={handleGetLiveCamera}
+            onShareToDrive={handleShareToDrive}
+            onDirectSaveToDrive={handleDirectSaveToDrive}
             onNotify={notify}
           />
         </div>
       </main>
 
-      <footer className="border-t border-slate-800/80 px-4 py-3 text-center text-xs text-slate-500">
+      <footer className="studio-footer-safe border-t border-slate-800/80 px-4 py-3 text-center text-xs text-slate-500">
         Ineedafatcat 3D Director Studio • ประมวลผลบนอุปกรณ์ 100% (iPad Safari Ready • DPR ≤ 1.5 • Max 2 Slots)
       </footer>
 
@@ -400,6 +560,18 @@ export function App() {
         assets={libraryAssets}
         onLoadToSlot={handleLoadLibraryAssetToSlot}
         onDeleteAsset={(id) => void handleDeleteLibraryAsset(id)}
+      />
+
+      <DriveSettingsModal
+        isOpen={driveModalOpen}
+        onClose={() => {
+          setDriveModalOpen(false);
+          setDriveModalPrompt(null);
+        }}
+        config={driveConfig}
+        promptMessage={driveModalPrompt}
+        onSaveConfig={handleSaveDriveConfig}
+        onClearConfig={handleClearDriveConfig}
       />
 
       <ToastRegion toasts={toasts} onDismiss={dismissToast} />

@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import {
   ArrowDownToLine,
   Camera,
+  Crosshair,
   Eye,
   EyeOff,
   FolderArchive,
@@ -290,7 +291,7 @@ export function DirectorStageModule({
                   <input
                     ref={slotFileInputRef}
                     type="file"
-                    accept=".glb,model/gltf-binary"
+                    data-testid="slot-glb-file-input"
                     onChange={handleSlotFileChange}
                     className="visually-hidden"
                   />
@@ -334,10 +335,28 @@ export function DirectorStageModule({
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
+                        data-testid="center-slot-btn"
+                        onClick={() => {
+                          onUpdateSlot(activeSlot, (p) => ({
+                            ...p,
+                            transform: {
+                              ...p.transform,
+                              position: [0, p.transform.position[1], 0],
+                            },
+                          }));
+                          onNotify(`จัดกึ่งกลาง Slot ${activeSlot} (X=0, Z=0) เรียบร้อย`, 'success');
+                        }}
+                        className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25"
+                      >
+                        <Crosshair className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>จัดกึ่งกลาง (Center)</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => stageRef.current?.autoGroundSlot(activeSlot)}
                         className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25"
                       >
-                        <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
+                        <ArrowDownToLine className="h-4 w-4 shrink-0" aria-hidden="true" />
                         <span>จัดวางชิดพื้น (Y=0)</span>
                       </button>
                       <button

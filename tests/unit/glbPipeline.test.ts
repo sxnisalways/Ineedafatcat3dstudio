@@ -3,7 +3,11 @@ import { Document, WebIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { describe, expect, it } from 'vitest';
 import { OPTIMIZE_PRESETS } from '../../src/constants/studio';
-import { getDriveLimitBadge, inspectGlbBytes } from '../../src/lib/glbForensics';
+import {
+  getDriveLimitBadge,
+  inspectGlbBytes,
+  validateGlbFileHeader,
+} from '../../src/lib/glbForensics';
 import { optimizeGlbBytes } from '../../src/lib/glbOptimizer';
 import type { TextureTranscoderFn } from '../../src/types/studio';
 
@@ -283,5 +287,95 @@ describe('GLB Forensic Parser & Optimizer Pipeline', () => {
     );
     expect(ipadRes.afterReport.triangleCount).toBeLessThanOrEqual(20_000);
     expect(ipadRes.afterReport.fileSizeBytes).toBeLessThan(readyRes.afterReport.fileSizeBytes);
+  });
+
+  it('validates GLB extension, size, magic bytes, and version 2 header', () => {
+    const valid = new Uint8Array(12);
+    const dv = new DataView(valid.buffer);
+    dv.setUint32(0, 0x46546c67, true);
+    dv.setUint32(4, 2, true);
+    dv.setUint32(8, 12, true);
+
+    expect(validateGlbFileHeader('cat.glb', valid)).toEqual({ ok: true });
+    expect(validateGlbFileHeader('cat.obj', valid).ok).toBe(false);
+    expect(validateGlbFileHeader('tiny.glb', new Uint8Array(4)).ok).toBe(false);
+
+    const wrongMagic = new Uint8Array(12);
+    wrongMagic.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    expect(validateGlbFileHeader('fake.glb', wrongMagic).ok).toBe(false);
+
+    const v1Header = new Uint8Array(valid);
+    new DataView(v1Header.buffer).setUint32(4, 1, true);
+    expect(validateGlbFileHeader('old.glb', v1Header).ok).toBe(false);
+  });
+
+  it('outputs a valid GLB with unit-length NORMAL attributes when given a hasNormal=False GLB', async () => {
+    const doc = new Document();
+    const buffer = doc.createBuffer();
+
+    // Two angled faces sharing an edge along X=0 with UV-seam split vertices and NO NORMAL
+    const positions = new Float32Array([
+      -1, 0, 1,
+      0, 0, 0,
+      0, 1, 0,
+      0, 0, 0,
+      1, 0, 1,
+      0, 1, 0,
+    ]);
+    const uvs = new Float32Array([
+      0.0, 0.0,
+      0.4, 0.0,
+      0.4, 1.0,
+      0.6, 0.0,
+      1.0, 0.0,
+      0.6, 1.0,
+    ]);
+    const indices = new Uint16Array([0, 1, 2, 3, 4, 5]);
+
+    const posAcc = doc.createAccessor().setType('VEC3').setArray(positions).setBuffer(buffer);
+    const uvAcc = doc.createAccessor().setType('VEC2').setArray(uvs).setBuffer(buffer);
+    const idxAcc = doc.createAccessor().setType('SCALAR').setArray(indices).setBuffer(buffer);
+    const mat = doc.createMaterial('NoNormalMat').setRoughnessFactor(0.8);
+    const prim = doc
+      .createPrimitive()
+      .setAttribute('POSITION', posAcc)
+      .setAttribute('TEXCOORD_0', uvAcc)
+      .setIndices(idxAcc)
+      .setMaterial(mat);
+    const mesh = doc.createMesh('NoNormalMesh').addPrimitive(prim);
+    doc.createScene('Scene').addChild(doc.createNode('CatNode').setMesh(mesh));
+
+    const io = new WebIO().registerExtensions(ALL_EXTENSIONS);
+    const inputBytes = await io.writeBinary(doc);
+
+    const res = await optimizeGlbBytes(
+      inputBytes,
+      'no_normal_cat.glb',
+      OPTIMIZE_PRESETS['3ds_ready'].defaults
+    );
+
+    const outDoc = await io.readBinary(res.optimizedBytes);
+    const outPrims = outDoc
+      .getRoot()
+      .listMeshes()
+      .flatMap((m) => m.listPrimitives());
+    expect(outPrims.length).toBeGreaterThan(0);
+
+    for (const p of outPrims) {
+      const pAttr = p.getAttribute('POSITION');
+      const nAttr = p.getAttribute('NORMAL');
+      expect(pAttr).toBeTruthy();
+      expect(nAttr).toBeTruthy();
+      expect(nAttr!.getCount()).toBe(pAttr!.getCount());
+
+      const tmp: [number, number, number] = [0, 0, 0];
+      for (let i = 0; i < nAttr!.getCount(); i += 1) {
+        nAttr!.getElement(i, tmp);
+        const len = Math.hypot(tmp[0], tmp[1], tmp[2]);
+        expect(Number.isFinite(len)).toBe(true);
+        expect(len).toBeGreaterThan(0.95);
+        expect(len).toBeLessThan(1.05);
+      }
+    }
   });
 });

@@ -15,6 +15,9 @@ export const MAX_PIXEL_RATIO = 1.5;
 export const MAX_STAGE_SLOTS = 2;
 export const SHOT_SCHEMA_VERSION = '1.0' as const;
 
+export const SINGLE_SLOT_POSITION: [number, number, number] = [0, 0, 0];
+export const DUAL_SLOT_X = { A: -0.55, B: 0.55 } as const;
+
 export const DRIVE_LIMIT_MB = {
   SAFE_MAX: 4.0,
   WARN_MAX: 9.5,
@@ -73,8 +76,8 @@ export const OPTIMIZE_PRESETS: Record<OptimizePresetId, PresetMetadata> = {
 };
 
 export const DEFAULT_CAMERA_STATE: CameraState = {
-  position: [0.05, 1.15, 4.15],
-  target: [0.05, 0.85, 0],
+  position: [0, 1.15, 4.15],
+  target: [0, 0.85, 0],
   fov: 42,
 };
 
@@ -82,36 +85,36 @@ export const CAMERA_PRESETS: CameraPresetSpec[] = [
   {
     id: 'front',
     label: 'หน้าตรง (Front)',
-    position: [0.05, 1.15, 4.15],
-    target: [0.05, 0.85, 0],
+    position: [0, 1.15, 4.15],
+    target: [0, 0.85, 0],
     fov: 42,
   },
   {
     id: 'three_quarter_left',
     label: 'เฉียง 3/4 ซ้าย',
     position: [-2.65, 1.25, 3.25],
-    target: [0.05, 0.85, 0],
+    target: [0, 0.85, 0],
     fov: 42,
   },
   {
     id: 'three_quarter_right',
     label: 'เฉียง 3/4 ขวา',
     position: [2.75, 1.25, 3.25],
-    target: [0.05, 0.85, 0],
+    target: [0, 0.85, 0],
     fov: 42,
   },
   {
     id: 'side',
     label: 'หันข้าง (Side)',
     position: [3.85, 1.1, 0.15],
-    target: [0.05, 0.85, 0],
+    target: [0, 0.85, 0],
     fov: 42,
   },
   {
     id: 'low_hero',
     label: 'มุมเงย (Low Hero)',
     position: [0.7, 0.45, 3.65],
-    target: [0.05, 1.0, 0],
+    target: [0, 1.0, 0],
     fov: 48,
   },
   {
@@ -222,8 +225,8 @@ export const createInitialSlotState = (slot: 'A' | 'B'): CharacterSlotState => (
   name: slot === 'A' ? 'Slot A (ว่าง)' : 'Slot B (ว่าง)',
   visible: true,
   transform: {
-    position: slot === 'A' ? [-0.36, 0, 0] : [0.46, 0, 0.14],
-    rotationDeg: [0, slot === 'A' ? 10 : -14, 0],
+    position: [...SINGLE_SLOT_POSITION],
+    rotationDeg: [0, 0, 0],
     scale: 1.0,
   },
   loadToken: 0,

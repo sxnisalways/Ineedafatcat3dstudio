@@ -34,7 +34,8 @@ export function ToastRegion({ toasts, onDismiss }: ToastRegionProps) {
     <div
       role="region"
       aria-label="การแจ้งเตือน"
-      className="pointer-events-none fixed top-20 right-3 z-50 flex w-[min(92vw,360px)] flex-col gap-2 sm:right-5"
+      data-testid="toast-region"
+      className="studio-toast-safe pointer-events-none fixed right-3 z-50 flex w-[min(92vw,360px)] flex-col gap-2 sm:right-5"
     >
       <div aria-live="polite" className="flex flex-col gap-2">
         {toasts.map((toast) => {

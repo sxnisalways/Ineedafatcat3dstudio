@@ -3,17 +3,19 @@ import {
   ArrowRight,
   Box,
   CheckCircle2,
+  CloudUpload,
   Download,
   FileUp,
   Layers,
   Loader2,
   Save,
   Send,
+  Share2,
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
 import { OPTIMIZE_PRESETS } from '../constants/studio';
-import { formatBytesCompact } from '../lib/glbForensics';
+import { formatBytesCompact, validateGlbFile } from '../lib/glbForensics';
 import { optimizerClient } from '../lib/optimizerClient';
 import type {
   DriveLimitStatus,
@@ -30,6 +32,8 @@ import type {
 interface OptimizerModuleProps {
   onSaveToLibrary: (result: OptimizeResult) => Promise<void>;
   onSendToStage: (bytes: Uint8Array, fileName: string, slot: SlotId) => void;
+  onShareToDrive: (blob: Blob, filename: string, mimeType: string) => Promise<void>;
+  onDirectSaveToDrive: (blob: Blob, filename: string, mimeType: string) => Promise<boolean>;
   onNotify: (message: string, tone: ToastTone) => void;
 }
 
@@ -58,6 +62,8 @@ function DriveBadge({ status, label }: { status: DriveLimitStatus; label: string
 export function OptimizerModule({
   onSaveToLibrary,
   onSendToStage,
+  onShareToDrive,
+  onDirectSaveToDrive,
   onNotify,
 }: OptimizerModuleProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -80,15 +86,16 @@ export function OptimizerModule({
 
   const [result, setResult] = useState<OptimizeResult | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isUploadingDrive, setIsUploadingDrive] = useState(false);
 
   const handleLoadFile = async (file: File) => {
     setErrorMsg(null);
     setResult(null);
 
-    if (!file.name.toLowerCase().endsWith('.glb')) {
-      const msg = 'กรุณาเลือกไฟล์นามสกุล .glb เท่านั้น (glTF Binary)';
-      setErrorMsg(msg);
-      onNotify(msg, 'warning');
+    const check = await validateGlbFile(file);
+    if (!check.ok) {
+      setErrorMsg(check.reason);
+      onNotify(check.reason, 'warning');
       return;
     }
 
@@ -163,21 +170,47 @@ export function OptimizerModule({
     }
   };
 
-  const handleDownloadOptimized = () => {
-    if (!result) return;
+  const buildOptimizedBlob = () => {
+    if (!result) return null;
     const baseName = result.afterReport.fileName.replace(/\.glb$/i, '');
     const copy = new Uint8Array(result.optimizedBytes.byteLength);
     copy.set(result.optimizedBytes);
-    const blob = new Blob([copy.buffer], { type: 'model/gltf-binary' });
-    const url = URL.createObjectURL(blob);
+    return {
+      filename: `${baseName}_optimized.glb`,
+      mimeType: 'model/gltf-binary',
+      blob: new Blob([copy.buffer], { type: 'model/gltf-binary' }),
+    };
+  };
+
+  const handleDownloadOptimized = () => {
+    const built = buildOptimizedBlob();
+    if (!built) return;
+    const url = URL.createObjectURL(built.blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${baseName}_optimized.glb`;
+    a.download = built.filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     onNotify('เริ่มดาวน์โหลดไฟล์ GLB ที่ย่อแล้ว', 'success');
+  };
+
+  const handleShareOptimized = async () => {
+    const built = buildOptimizedBlob();
+    if (!built) return;
+    await onShareToDrive(built.blob, built.filename, built.mimeType);
+  };
+
+  const handleDirectDriveOptimized = async () => {
+    const built = buildOptimizedBlob();
+    if (!built) return;
+    setIsUploadingDrive(true);
+    try {
+      await onDirectSaveToDrive(built.blob, built.filename, built.mimeType);
+    } finally {
+      setIsUploadingDrive(false);
+    }
   };
 
   const handleSaveLibrary = async () => {
@@ -235,7 +268,6 @@ export function OptimizerModule({
                 ref={fileInputRef}
                 id="glb-file-input"
                 type="file"
-                accept=".glb,model/gltf-binary"
                 data-testid="glb-file-input"
                 onChange={onFileChange}
                 className="visually-hidden"
@@ -660,6 +692,31 @@ export function OptimizerModule({
                   >
                     <Send className="h-4 w-4" aria-hidden="true" />
                     <span>ส่งเข้าเวที 9:16 (Slot B)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="optimizer-share-drive-btn"
+                    onClick={() => void handleShareOptimized()}
+                    className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-600 bg-[#161F30] px-4 text-sm font-bold text-slate-100 transition hover:border-emerald-400 hover:text-emerald-200"
+                  >
+                    <Share2 className="h-4 w-4" aria-hidden="true" />
+                    <span>แชร์ไป Drive</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="optimizer-direct-drive-btn"
+                    disabled={isUploadingDrive}
+                    onClick={() => void handleDirectDriveOptimized()}
+                    className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-4 text-sm font-bold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                  >
+                    {isUploadingDrive ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CloudUpload className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span>{isUploadingDrive ? 'กำลังอัปโหลด...' : 'เซฟลง Drive ทันที'}</span>
                   </button>
                 </div>
               </div>

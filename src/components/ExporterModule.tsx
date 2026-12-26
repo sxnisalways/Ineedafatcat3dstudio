@@ -2,12 +2,14 @@ import { useMemo, useState } from 'react';
 import {
   Camera,
   Check,
+  CloudUpload,
   Copy,
   Download,
   FileJson,
   Image as ImageIcon,
   Loader2,
   PackageOpen,
+  Share2,
 } from 'lucide-react';
 import { buildPngPackZip } from '../lib/pngPackExporter';
 import { buildShotJson } from '../lib/shotExporter';
@@ -30,6 +32,8 @@ interface ExporterModuleProps {
   slots: [CharacterSlotState, CharacterSlotState];
   onCaptureMultiAngle: (resolution: ExportResolution) => Promise<CapturedAnglePng[]>;
   onGetLiveCamera: () => CameraState;
+  onShareToDrive: (blob: Blob, filename: string, mimeType: string) => Promise<void>;
+  onDirectSaveToDrive: (blob: Blob, filename: string, mimeType: string) => Promise<boolean>;
   onNotify: (message: string, tone: ToastTone) => void;
 }
 
@@ -41,12 +45,16 @@ export function ExporterModule({
   slots,
   onCaptureMultiAngle,
   onGetLiveCamera,
+  onShareToDrive,
+  onDirectSaveToDrive,
   onNotify,
 }: ExporterModuleProps) {
   const [copied, setCopied] = useState(false);
   const [resolution, setResolution] = useState<ExportResolution>('1080x1920');
   const [isGenerating, setIsGenerating] = useState(false);
   const [isZipping, setIsZipping] = useState(false);
+  const [isUploadingJson, setIsUploadingJson] = useState(false);
+  const [isUploadingZip, setIsUploadingZip] = useState(false);
   const [capturedAngles, setCapturedAngles] = useState<CapturedAnglePng[]>([]);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -76,6 +84,15 @@ export function ExporterModule({
     );
   };
 
+  const buildShotJsonArtifact = () => {
+    const freshJson = getFreshShotJsonString();
+    return {
+      filename: `ineedafatcat_shot_${Date.now()}.json`,
+      mimeType: 'application/json',
+      blob: new Blob([freshJson], { type: 'application/json;charset=utf-8' }),
+    };
+  };
+
   const handleCopyJson = async () => {
     const freshJson = getFreshShotJsonString();
     try {
@@ -89,17 +106,31 @@ export function ExporterModule({
   };
 
   const handleDownloadJson = () => {
-    const freshJson = getFreshShotJsonString();
-    const blob = new Blob([freshJson], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
+    const built = buildShotJsonArtifact();
+    const url = URL.createObjectURL(built.blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `ineedafatcat_shot_${Date.now()}.json`;
+    a.download = built.filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     onNotify('ดาวน์โหลดไฟล์ 3ds Shot JSON สำเร็จ', 'success');
+  };
+
+  const handleShareJson = async () => {
+    const built = buildShotJsonArtifact();
+    await onShareToDrive(built.blob, built.filename, built.mimeType);
+  };
+
+  const handleDirectDriveJson = async () => {
+    const built = buildShotJsonArtifact();
+    setIsUploadingJson(true);
+    try {
+      await onDirectSaveToDrive(built.blob, built.filename, built.mimeType);
+    } finally {
+      setIsUploadingJson(false);
+    }
   };
 
   const handleGeneratePngPack = async () => {
@@ -150,6 +181,42 @@ export function ExporterModule({
     }
   };
 
+  const handleShareZip = async () => {
+    if (capturedAngles.length === 0) return;
+    setIsZipping(true);
+    try {
+      const zipBlob = await buildPngPackZip(capturedAngles, getFreshShotJsonString());
+      await onShareToDrive(
+        zipBlob,
+        `ineedafatcat_2ds_pack_${resolution}.zip`,
+        'application/zip'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'สร้างไฟล์ .zip ไม่สำเร็จ';
+      onNotify(msg, 'error');
+    } finally {
+      setIsZipping(false);
+    }
+  };
+
+  const handleDirectDriveZip = async () => {
+    if (capturedAngles.length === 0) return;
+    setIsUploadingZip(true);
+    try {
+      const zipBlob = await buildPngPackZip(capturedAngles, getFreshShotJsonString());
+      await onDirectSaveToDrive(
+        zipBlob,
+        `ineedafatcat_2ds_pack_${resolution}.zip`,
+        'application/zip'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'สร้างไฟล์ .zip ไม่สำเร็จ';
+      onNotify(msg, 'error');
+    } finally {
+      setIsUploadingZip(false);
+    }
+  };
+
   return (
     <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-3 py-5 sm:px-5">
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -179,12 +246,12 @@ export function ExporterModule({
             {shotJsonString}
           </pre>
 
-          <div className="flex flex-wrap gap-2.5">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <button
               type="button"
               data-testid="copy-json-btn"
               onClick={() => void handleCopyJson()}
-              className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 text-sm font-bold text-slate-950 transition hover:bg-amber-400"
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 text-sm font-bold text-slate-950 transition hover:bg-amber-400"
             >
               {copied ? (
                 <>
@@ -203,10 +270,35 @@ export function ExporterModule({
               type="button"
               data-testid="download-json-btn"
               onClick={handleDownloadJson}
-              className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-4 text-sm font-bold text-cyan-200 transition hover:bg-cyan-500/25"
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-4 text-sm font-bold text-cyan-200 transition hover:bg-cyan-500/25"
             >
               <Download className="h-4 w-4" aria-hidden="true" />
               <span>ดาวน์โหลด .json</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="export-json-share-drive-btn"
+              onClick={() => void handleShareJson()}
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-600 bg-[#161F30] px-4 text-sm font-bold text-slate-100 transition hover:border-emerald-400 hover:text-emerald-200"
+            >
+              <Share2 className="h-4 w-4" aria-hidden="true" />
+              <span>แชร์ไป Drive</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="export-json-direct-drive-btn"
+              disabled={isUploadingJson}
+              onClick={() => void handleDirectDriveJson()}
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-4 text-sm font-bold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+            >
+              {isUploadingJson ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <CloudUpload className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>{isUploadingJson ? 'กำลังอัปโหลด...' : 'เซฟลง Drive ทันที'}</span>
             </button>
           </div>
         </section>
@@ -288,24 +380,52 @@ export function ExporterModule({
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col gap-2.5">
                 <p className="text-xs font-semibold text-emerald-300">
                   พร้อมดาวน์โหลด {capturedAngles.length} ภาพ ({resolution})
                 </p>
-                <button
-                  type="button"
-                  data-testid="download-zip-btn"
-                  disabled={isZipping}
-                  onClick={() => void handleDownloadZip()}
-                  className="flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-4 text-sm font-extrabold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
-                >
-                  {isZipping ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Download className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  <span>ดาวน์โหลดทั้งหมด (.zip)</span>
-                </button>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    data-testid="download-zip-btn"
+                    disabled={isZipping}
+                    onClick={() => void handleDownloadZip()}
+                    className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-3.5 text-sm font-extrabold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                  >
+                    {isZipping ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span>ดาวน์โหลด (.zip)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="export-zip-share-drive-btn"
+                    disabled={isZipping}
+                    onClick={() => void handleShareZip()}
+                    className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-600 bg-[#161F30] px-3.5 text-sm font-bold text-slate-100 transition hover:border-emerald-400 hover:text-emerald-200 disabled:opacity-50"
+                  >
+                    <Share2 className="h-4 w-4" aria-hidden="true" />
+                    <span>แชร์ไป Drive</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="export-zip-direct-drive-btn"
+                    disabled={isUploadingZip}
+                    onClick={() => void handleDirectDriveZip()}
+                    className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-3.5 text-sm font-bold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                  >
+                    {isUploadingZip ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CloudUpload className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span>{isUploadingZip ? 'กำลังอัปโหลด...' : 'เซฟลง Drive ทันที'}</span>
+                  </button>
+                </div>
               </div>
 
               <div

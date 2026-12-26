@@ -8,6 +8,7 @@ import { chromium } from 'playwright';
 const PREVIEW_PORT = 4173;
 const BASE_URL = `http://127.0.0.1:${PREVIEW_PORT}`;
 const FIXTURE_PATH = '/tmp/ineedafatcat-e2e-fixture.glb';
+const NO_NORMAL_FIXTURE_PATH = '/tmp/ineedafatcat-e2e-nonormal.glb';
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -152,6 +153,66 @@ async function generateFixtureGlb(outPath, segments = 155) {
   return bytes.byteLength;
 }
 
+async function generateNoNormalFixtureGlb(outPath) {
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+
+  // Closed faceted diamond/octahedron-style mesh with duplicated UV-seam vertices and NO NORMAL attribute
+  const rings = 12;
+  const segs = 16;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let r = 0; r < rings; r += 1) {
+    const v0 = r / rings;
+    const v1 = (r + 1) / rings;
+    const phi0 = v0 * Math.PI;
+    const phi1 = v1 * Math.PI;
+    for (let s = 0; s < segs; s += 1) {
+      const u0 = s / segs;
+      const u1 = (s + 1) / segs;
+      const theta0 = u0 * Math.PI * 2;
+      const theta1 = u1 * Math.PI * 2;
+
+      const pts = [
+        [Math.sin(phi0) * Math.cos(theta0) * 0.55, 0.75 + Math.cos(phi0) * 0.65, Math.sin(phi0) * Math.sin(theta0) * 0.55, u0, v0],
+        [Math.sin(phi0) * Math.cos(theta1) * 0.55, 0.75 + Math.cos(phi0) * 0.65, Math.sin(phi0) * Math.sin(theta1) * 0.55, u1, v0],
+        [Math.sin(phi1) * Math.cos(theta0) * 0.55, 0.75 + Math.cos(phi1) * 0.65, Math.sin(phi1) * Math.sin(theta0) * 0.55, u0, v1],
+        [Math.sin(phi1) * Math.cos(theta1) * 0.55, 0.75 + Math.cos(phi1) * 0.65, Math.sin(phi1) * Math.sin(theta1) * 0.55, u1, v1],
+      ];
+
+      const base = positions.length / 3;
+      for (const p of pts) {
+        positions.push(p[0], p[1], p[2]);
+        uvs.push(p[3], p[4]);
+      }
+      indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+    }
+  }
+
+  const posAcc = doc.createAccessor().setType('VEC3').setArray(new Float32Array(positions)).setBuffer(buffer);
+  const uvAcc = doc.createAccessor().setType('VEC2').setArray(new Float32Array(uvs)).setBuffer(buffer);
+  const idxAcc = doc.createAccessor().setType('SCALAR').setArray(new Uint16Array(indices)).setBuffer(buffer);
+  const mat = doc
+    .createMaterial('NoNormalCatMat')
+    .setBaseColorFactor([0.96, 0.55, 0.16, 1.0])
+    .setRoughnessFactor(0.8);
+  const prim = doc
+    .createPrimitive()
+    .setAttribute('POSITION', posAcc)
+    .setAttribute('TEXCOORD_0', uvAcc)
+    .setIndices(idxAcc)
+    .setMaterial(mat);
+  const mesh = doc.createMesh('NoNormalCatMesh').addPrimitive(prim);
+  doc.createScene('Scene').addChild(doc.createNode('NoNormalCatNode').setMesh(mesh));
+
+  const io = new WebIO().registerExtensions(ALL_EXTENSIONS);
+  const bytes = await io.writeBinary(doc);
+  fs.writeFileSync(outPath, bytes);
+  return bytes.byteLength;
+}
+
 async function waitForServer(url, timeoutMs = 15000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -190,6 +251,25 @@ async function assertNoHorizontalOverflow(page, label) {
   }
 }
 
+async function readNonZeroAlphaPixels(page) {
+  return page.evaluate(() => {
+    const canvas = document.querySelector('[data-testid="director-stage-canvas"]');
+    if (!(canvas instanceof HTMLCanvasElement)) return { ok: false, nonZeroAlpha: 0, w: 0, h: 0 };
+    const probe = document.createElement('canvas');
+    probe.width = 180;
+    probe.height = 320;
+    const ctx = probe.getContext('2d');
+    if (!ctx) return { ok: false, nonZeroAlpha: 0, w: canvas.width, h: canvas.height };
+    ctx.drawImage(canvas, 0, 0, probe.width, probe.height);
+    const data = ctx.getImageData(0, 0, probe.width, probe.height).data;
+    let nonZeroAlpha = 0;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] > 20) nonZeroAlpha += 1;
+    }
+    return { ok: nonZeroAlpha > 500, nonZeroAlpha, w: canvas.width, h: canvas.height };
+  });
+}
+
 async function auditViewport(browser, viewportSpec, screenshotDir) {
   console.log(`\n=== Auditing Viewport: ${viewportSpec.name} (${viewportSpec.width}x${viewportSpec.height}) ===`);
   const context = await browser.newContext({
@@ -224,14 +304,80 @@ async function auditViewport(browser, viewportSpec, screenshotDir) {
     await page.waitForSelector('[data-testid="nav-tab-optimizer"]');
     await assertNoHorizontalOverflow(page, `${viewportSpec.name} / Optimizer initial`);
 
-    // AC-6: Upload synthetic GLB and run "3ds Ready" optimization in Web Worker
+    // AC-5.4: Verify safe-area-inset-top CSS rules on Header and ToastRegion
+    const safeAreaCheck = await page.evaluate(() => {
+      const header = document.querySelector('[data-testid="studio-header"]');
+      const hasHeaderClass = Boolean(header && header.classList.contains('studio-header-safe'));
+      const headerPaddingTop = header ? parseFloat(getComputedStyle(header).paddingTop || '0') : 0;
+      const cssTexts = [];
+      for (const sheet of Array.from(document.styleSheets)) {
+        try {
+          for (const rule of Array.from(sheet.cssRules || [])) {
+            if (rule.cssText && rule.cssText.includes('safe-area-inset-top')) {
+              cssTexts.push(rule.cssText);
+            }
+          }
+        } catch {
+          // ignore cross-origin sheets
+        }
+      }
+      const joined = cssTexts.join('\n');
+      return {
+        hasHeaderClass,
+        headerPaddingTop,
+        headerRulePresent: joined.includes('studio-header-safe') && joined.includes('safe-area-inset-top'),
+        toastRulePresent: joined.includes('studio-toast-safe') && joined.includes('safe-area-inset-top'),
+      };
+    });
+    console.log(`  [AC-5.4] Safe-area check: ${JSON.stringify(safeAreaCheck)}`);
+    if (
+      !safeAreaCheck.hasHeaderClass ||
+      safeAreaCheck.headerPaddingTop < 8 ||
+      !safeAreaCheck.headerRulePresent ||
+      !safeAreaCheck.toastRulePresent
+    ) {
+      throw new Error(`AC-5.4 failed: safe-area CSS missing (${JSON.stringify(safeAreaCheck)})`);
+    }
+
+    // AC-5.3 (part 1): Open Drive Settings Modal, verify Apps Script folder ID, save Bridge URL to localStorage
+    const desktopDriveBtn = page.locator('[data-testid="open-drive-settings-btn-desktop"]');
+    const mobileDriveBtn = page.locator('[data-testid="open-drive-settings-btn"]');
+    if (await desktopDriveBtn.isVisible()) {
+      await desktopDriveBtn.click();
+    } else {
+      await mobileDriveBtn.click();
+    }
+    await page.waitForSelector('[data-testid="drive-settings-modal"][open]');
+    const scriptText = await page.locator('[data-testid="apps-script-code"]').innerText();
+    if (!scriptText.includes('1rwfIJj7sTh3WNzp90YPBroHa1iFt8N9Z')) {
+      throw new Error('AC-5.3 failed: Apps Script template missing 3D_Master_Assets folder ID');
+    }
+    const testBridgeUrl = 'https://script.google.com/macros/s/AKfycbTestBridgeId/exec';
+    await page.fill('[data-testid="drive-bridge-url-input"]', testBridgeUrl);
+    await page.click('[data-testid="save-drive-settings-btn"]');
+    await page.waitForSelector('[data-testid="drive-settings-modal"][open]', { state: 'detached' });
+    const savedBridgeUrl = await page.evaluate(() =>
+      localStorage.getItem('ineedafatcat_drive_bridge_url')
+    );
+    if (savedBridgeUrl !== testBridgeUrl) {
+      throw new Error(`AC-5.3 failed: expected localStorage bridge URL ${testBridgeUrl}, got ${savedBridgeUrl}`);
+    }
+    console.log('  [AC-5.3] Drive Settings modal & localStorage persistence verified');
+
+    // Verify Module 1 GLB file input has NO restrictive accept attribute (iOS/iPadOS Files fix)
+    const optimizerAccept = await page.locator('[data-testid="glb-file-input"]').getAttribute('accept');
+    if (optimizerAccept !== null) {
+      throw new Error(`Module 1 file input still has restrictive accept="${optimizerAccept}"`);
+    }
+
+    // Optimizer E2E (TASK-001 preserved + Module 1 Drive buttons)
     await page.setInputFiles('[data-testid="glb-file-input"]', FIXTURE_PATH);
     await page.waitForFunction(() => {
       const card = document.querySelector('[data-testid="forensic-card"]');
       return card && card.textContent && card.textContent.includes('48,050');
     }, null, { timeout: 20000 });
     const forensicText = await page.locator('[data-testid="forensic-card"]').innerText();
-    console.log(`  [AC-6] Forensic card loaded: contains 48,050 tris & ${forensicText.includes('1280×1280') ? '1280×1280' : 'texture'}`);
+    console.log(`  [Optimizer] Forensic card loaded: contains 48,050 tris & ${forensicText.includes('1280×1280') ? '1280×1280' : 'texture'}`);
 
     await page.click('[data-testid="preset-3ds_ready"]');
     await page.click('[data-testid="run-optimize-btn"]');
@@ -245,32 +391,35 @@ async function auditViewport(browser, viewportSpec, screenshotDir) {
     const saveEnabled = await page.locator('[data-testid="save-library-btn"]').isEnabled();
     const sendAEnabled = await page.locator('[data-testid="send-stage-a-btn"]').isEnabled();
     const sendBEnabled = await page.locator('[data-testid="send-stage-b-btn"]').isEnabled();
+    const directDriveOptBtn = page.locator('[data-testid="optimizer-direct-drive-btn"]');
+    const shareDriveOptBtn = page.locator('[data-testid="optimizer-share-drive-btn"]');
+    const directDriveOptText = await directDriveOptBtn.innerText();
     const comparisonText = await page.locator('[data-testid="comparison-panel"]').innerText();
 
     console.log(
-      `  [AC-6] Optimize complete: download=${downloadEnabled}, save=${saveEnabled}, sendA=${sendAEnabled}, sendB=${sendBEnabled}`
+      `  [Optimizer] Complete: download=${downloadEnabled}, save=${saveEnabled}, sendA=${sendAEnabled}, sendB=${sendBEnabled}, directDrive=${await directDriveOptBtn.isEnabled()}, shareDrive=${await shareDriveOptBtn.isEnabled()}`
     );
-    console.log(
-      `  [AC-6] Comparison snippet: ${comparisonText.replace(/\s+/g, ' ').slice(0, 220)}`
-    );
-
-    if (!downloadEnabled || !saveEnabled || !sendAEnabled || !sendBEnabled) {
-      throw new Error('AC-6 failed: one or more post-optimize action buttons are disabled');
+    if (
+      !downloadEnabled ||
+      !saveEnabled ||
+      !sendAEnabled ||
+      !sendBEnabled ||
+      !(await directDriveOptBtn.isEnabled()) ||
+      !(await shareDriveOptBtn.isEnabled()) ||
+      !directDriveOptText.includes('เซฟลง Drive ทันที')
+    ) {
+      throw new Error('Optimizer failed: one or more post-optimize action buttons are missing/disabled');
     }
     if (!comparisonText.includes('ประหยัดได้') || !comparisonText.includes('ลดโพลิกอน')) {
-      throw new Error('AC-6 failed: comparison metrics missing savings labels');
+      throw new Error('Optimizer failed: comparison metrics missing savings labels');
     }
 
-    // Save to IndexedDB and verify library count updates
     await page.click('[data-testid="save-library-btn"]');
     await page.waitForFunction(() => {
-      const btn =
-        document.querySelector('[data-testid="open-library-btn-desktop"]') ||
-        document.querySelector('[data-testid="open-library-btn"]');
       const allBtns = Array.from(document.querySelectorAll('button'));
       return allBtns.some((b) => b.textContent && b.textContent.includes('(1)'));
     }, null, { timeout: 10000 });
-    console.log('  [AC-6] IndexedDB save verified: library count updated to (1)');
+    console.log('  [Optimizer] IndexedDB save verified: library count updated to (1)');
     await assertNoHorizontalOverflow(page, `${viewportSpec.name} / Optimizer after`);
 
     if (screenshotDir) {
@@ -280,40 +429,79 @@ async function auditViewport(browser, viewportSpec, screenshotDir) {
       });
     }
 
-    // AC-5: Switch to Module 2 (9:16 Director Stage)
+    // Switch to Module 2 (9:16 Director Stage)
     await page.click('[data-testid="nav-tab-stage"]');
     await page.waitForSelector('[data-testid="load-demo-rig-btn"]');
     await page.waitForTimeout(300);
     await assertNoHorizontalOverflow(page, `${viewportSpec.name} / Stage`);
 
-    await page.click('[data-testid="load-demo-rig-btn"]');
-    await page.waitForTimeout(1400);
-
-    // Non-blank WebGL canvas check
-    const canvasCheck = await page.evaluate(() => {
-      const canvas = document.querySelector('[data-testid="director-stage-canvas"]');
-      if (!(canvas instanceof HTMLCanvasElement)) return { ok: false, nonZeroAlpha: 0, w: 0, h: 0 };
-      const probe = document.createElement('canvas');
-      probe.width = 180;
-      probe.height = 320;
-      const ctx = probe.getContext('2d');
-      if (!ctx) return { ok: false, nonZeroAlpha: 0, w: canvas.width, h: canvas.height };
-      ctx.drawImage(canvas, 0, 0, probe.width, probe.height);
-      const data = ctx.getImageData(0, 0, probe.width, probe.height).data;
-      let nonZeroAlpha = 0;
-      for (let i = 3; i < data.length; i += 4) {
-        if (data[i] > 20) nonZeroAlpha += 1;
-      }
-      return { ok: nonZeroAlpha > 500, nonZeroAlpha, w: canvas.width, h: canvas.height };
-    });
-    console.log(
-      `  [AC-5] Stage WebGL canvas check: ${canvasCheck.w}x${canvasCheck.h}, nonZeroAlphaPixels=${canvasCheck.nonZeroAlpha}`
-    );
-    if (!canvasCheck.ok) {
-      throw new Error(`AC-5 failed: WebGL canvas appears blank (${canvasCheck.nonZeroAlpha} pixels)`);
+    const slotAccept = await page.locator('[data-testid="slot-glb-file-input"]').getAttribute('accept');
+    if (slotAccept !== null) {
+      throw new Error(`Stage slot GLB input still has restrictive accept="${slotAccept}"`);
     }
 
-    // Toggle 2D Ink Outline off and back on
+    // AC-5.1: Loading 1 character centers it at x === 0; loading 2 separates cleanly (-0.55 / +0.55); Center button resets X=0
+    await page.locator('button:text-is("Host ตัวอย่าง")').click();
+    await page.waitForTimeout(350);
+    await page.click('[data-testid="nav-tab-export"]');
+    await page.waitForSelector('[data-testid="shot-json-preview"]');
+    const singleJson = JSON.parse(await page.locator('[data-testid="shot-json-preview"]').innerText());
+    if (
+      singleJson.characters.length !== 1 ||
+      singleJson.characters[0].transform.position[0] !== 0
+    ) {
+      throw new Error(`AC-5.1 failed (single char not centered): ${JSON.stringify(singleJson.characters)}`);
+    }
+
+    await page.click('[data-testid="nav-tab-stage"]');
+    await page.locator('button:has(span:text-is("Slot B"))').click();
+    await page.locator('button:text-is("แมวส้ม ตัวอย่าง")').click();
+    await page.waitForTimeout(350);
+    await page.click('[data-testid="nav-tab-export"]');
+    const pairJson = JSON.parse(await page.locator('[data-testid="shot-json-preview"]').innerText());
+    const slotAChar = pairJson.characters.find((c) => c.slot === 'A');
+    const slotBChar = pairJson.characters.find((c) => c.slot === 'B');
+    if (
+      pairJson.characters.length !== 2 ||
+      !slotAChar ||
+      !slotBChar ||
+      slotAChar.transform.position[0] !== -0.55 ||
+      slotBChar.transform.position[0] !== 0.55
+    ) {
+      throw new Error(`AC-5.1 failed (2 chars not separated cleanly): ${JSON.stringify(pairJson.characters)}`);
+    }
+
+    // Verify 1-tap Center button resets Slot B X to 0
+    await page.click('[data-testid="nav-tab-stage"]');
+    await page.click('[data-testid="center-slot-btn"]');
+    await page.click('[data-testid="nav-tab-export"]');
+    const centeredJson = JSON.parse(await page.locator('[data-testid="shot-json-preview"]').innerText());
+    const slotBCentered = centeredJson.characters.find((c) => c.slot === 'B');
+    if (!slotBCentered || slotBCentered.transform.position[0] !== 0) {
+      throw new Error(`AC-5.1 failed (Center button did not reset X to 0): ${JSON.stringify(slotBCentered)}`);
+    }
+    console.log('  [AC-5.1] Single-char center (x=0), dual-char separation (-0.55/+0.55), and Center button verified');
+
+    // AC-5.2: Upload hasNormal=False GLB into Slot A with 2D Ink Outline ON -> 0 WebGL/shader errors
+    await page.click('[data-testid="nav-tab-stage"]');
+    await page.locator('button:has(span:text-is("Slot A"))').click();
+    await page.setInputFiles('[data-testid="slot-glb-file-input"]', NO_NORMAL_FIXTURE_PATH);
+    await page.waitForTimeout(1000);
+    const noNormCheck = await readNonZeroAlphaPixels(page);
+    console.log(`  [AC-5.2] hasNormal=False GLB + 2D Ink Outline canvas check: ${noNormCheck.w}x${noNormCheck.h}, nonZeroAlphaPixels=${noNormCheck.nonZeroAlpha}`);
+    if (!noNormCheck.ok) {
+      throw new Error(`AC-5.2 failed: canvas appears blank after loading hasNormal=False GLB (${noNormCheck.nonZeroAlpha} px)`);
+    }
+
+    // Load Demo Pair & test full Stage/Overlay/Export flow
+    await page.click('[data-testid="load-demo-rig-btn"]');
+    await page.waitForTimeout(1400);
+    const canvasCheck = await readNonZeroAlphaPixels(page);
+    console.log(`  [Stage] Demo pair WebGL canvas check: ${canvasCheck.w}x${canvasCheck.h}, nonZeroAlphaPixels=${canvasCheck.nonZeroAlpha}`);
+    if (!canvasCheck.ok) {
+      throw new Error(`Stage failed: WebGL canvas appears blank (${canvasCheck.nonZeroAlpha} pixels)`);
+    }
+
     await page.click('[data-testid="stage-subtab-lighting"]');
     const inkBtn = page.locator('[data-testid="toggle-ink-outline"]');
     const beforePressed = await inkBtn.getAttribute('aria-pressed');
@@ -321,18 +509,17 @@ async function auditViewport(browser, viewportSpec, screenshotDir) {
     const afterOffPressed = await inkBtn.getAttribute('aria-pressed');
     await inkBtn.click();
     const afterOnPressed = await inkBtn.getAttribute('aria-pressed');
-    console.log(`  [AC-5] Ink outline toggle: ${beforePressed} -> ${afterOffPressed} -> ${afterOnPressed}`);
+    console.log(`  [Stage] Ink outline toggle: ${beforePressed} -> ${afterOffPressed} -> ${afterOnPressed}`);
     if (beforePressed !== 'true' || afterOffPressed !== 'false' || afterOnPressed !== 'true') {
-      throw new Error('AC-5 failed: Ink outline toggle did not cycle cleanly');
+      throw new Error('Stage failed: Ink outline toggle did not cycle cleanly');
     }
 
-    // Toggle YouTube Shorts Safe Zone & 62px Thai Karaoke Subtitle preview
     await page.click('[data-testid="stage-subtab-camera"]');
     await page.click('[data-testid="toggle-yt-safezone"]');
     await page.click('[data-testid="toggle-karaoke-preview"]');
     await page.waitForSelector('[data-testid="overlay-yt-safezone"]', { state: 'visible' });
     await page.waitForSelector('[data-testid="overlay-karaoke"]', { state: 'visible' });
-    console.log('  [AC-5] Safe Zone + 62px Thai Karaoke overlay verified visible');
+    console.log('  [Stage] Safe Zone + 62px Thai Karaoke overlay verified visible');
     await page.waitForTimeout(300);
 
     if (screenshotDir) {
@@ -347,6 +534,11 @@ async function auditViewport(browser, viewportSpec, screenshotDir) {
     await page.waitForSelector('[data-testid="shot-json-preview"]');
     await assertNoHorizontalOverflow(page, `${viewportSpec.name} / Export`);
 
+    const jsonDriveText = await page.locator('[data-testid="export-json-direct-drive-btn"]').innerText();
+    if (!jsonDriveText.includes('เซฟลง Drive ทันที')) {
+      throw new Error('AC-5.3 failed: Module 3 JSON direct Drive button missing');
+    }
+
     const jsonText = await page.locator('[data-testid="shot-json-preview"]').innerText();
     const parsed = JSON.parse(jsonText);
     if (
@@ -355,17 +547,21 @@ async function auditViewport(browser, viewportSpec, screenshotDir) {
       !Array.isArray(parsed.characters) ||
       parsed.characters.length !== 2
     ) {
-      throw new Error(`AC-5 failed: invalid 3ds Shot JSON (${jsonText.slice(0, 200)})`);
+      throw new Error(`Export failed: invalid 3ds Shot JSON (${jsonText.slice(0, 200)})`);
     }
     console.log(
-      `  [AC-5] 3ds Shot JSON valid: schemaVersion=${parsed.schemaVersion}, aspectRatio=${parsed.aspectRatio}, characters=${parsed.characters.length}`
+      `  [Export] 3ds Shot JSON valid: schemaVersion=${parsed.schemaVersion}, aspectRatio=${parsed.aspectRatio}, characters=${parsed.characters.length}`
     );
 
-    // Test 1080x1920 on Desktop, 1024x1024 on iPad Portrait
     await page.selectOption('#export-resolution', viewportSpec.exportResolution);
     await page.click('[data-testid="generate-png-pack-btn"]');
     await page.waitForSelector('[data-testid="png-pack-grid"]', { timeout: 45000 });
     await page.waitForSelector('[data-testid="download-zip-btn"]', { state: 'visible' });
+
+    const zipDriveText = await page.locator('[data-testid="export-zip-direct-drive-btn"]').innerText();
+    if (!zipDriveText.includes('เซฟลง Drive ทันที')) {
+      throw new Error('AC-5.3 failed: Module 3 ZIP direct Drive button missing');
+    }
 
     const pngStats = await page.evaluate(async () => {
       const cards = Array.from(document.querySelectorAll('[data-testid^="png-card-"]'));
@@ -394,8 +590,8 @@ async function auditViewport(browser, viewportSpec, screenshotDir) {
         const px = ctx.getImageData(0, 0, 128, 128).data;
         const cornerAlphas = [
           px[3],
-          px[(127) * 4 + 3],
-          px[(127 * 128) * 4 + 3],
+          px[127 * 4 + 3],
+          px[127 * 128 * 4 + 3],
           px[(127 * 128 + 127) * 4 + 3],
         ];
         let opaqueCount = 0;
@@ -419,19 +615,19 @@ async function auditViewport(browser, viewportSpec, screenshotDir) {
     });
 
     if (pngStats.length !== 6) {
-      throw new Error(`AC-5 failed: expected 6 PNG angles, got ${pngStats.length}`);
+      throw new Error(`Export failed: expected 6 PNG angles, got ${pngStats.length}`);
     }
     for (const s of pngStats) {
       const hasTransparentCorners = s.cornerAlphas.every((a) => a === 0);
       if (!s.isPng || s.dataUrlLen < 5000 || !hasTransparentCorners || s.opaqueCount < 50) {
-        throw new Error(`AC-5 failed on ${s.key}: ${JSON.stringify(s)}`);
+        throw new Error(`Export failed on ${s.key}: ${JSON.stringify(s)}`);
       }
     }
     const zipEnabled = await page.locator('[data-testid="download-zip-btn"]').isEnabled();
     console.log(
-      `  [AC-5] 2ds PNG pack (${viewportSpec.exportResolution}) verified: 6/6 angles valid PNG with alpha=0 corners, opaque pixels >= ${Math.min(
+      `  [Export] 2ds PNG pack (${viewportSpec.exportResolution}) verified: 6/6 angles valid PNG with alpha=0 corners, opaque pixels >= ${Math.min(
         ...pngStats.map((s) => s.opaqueCount)
-      )}, zipEnabled=${zipEnabled}`
+      )}, zipEnabled=${zipEnabled}, driveButtons=OK`
     );
 
     if (screenshotDir) {
@@ -460,7 +656,9 @@ async function auditViewport(browser, viewportSpec, screenshotDir) {
 
 async function main() {
   const fixtureBytes = await generateFixtureGlb(FIXTURE_PATH, 155);
+  const noNormBytes = await generateNoNormalFixtureGlb(NO_NORMAL_FIXTURE_PATH);
   console.log(`Generated synthetic E2E GLB fixture: ${FIXTURE_PATH} (${fixtureBytes} bytes, 48,050 tris, 1280x1280 PNG)`);
+  console.log(`Generated hasNormal=False GLB fixture: ${NO_NORMAL_FIXTURE_PATH} (${noNormBytes} bytes, UV-seam split vertices)`);
 
   const screenshotDir = process.env.AUDIT_SCREENSHOT_DIR || '';
   if (screenshotDir) {
@@ -520,8 +718,13 @@ async function main() {
       { name: 'iPad Portrait', slug: 'ipad', width: 810, height: 1080, exportResolution: '1024x1024' },
       screenshotDir
     );
+    await auditViewport(
+      browser,
+      { name: 'iPhone Mobile', slug: 'iphone', width: 390, height: 844, exportResolution: '1024x1024' },
+      screenshotDir
+    );
 
-    console.log('\nALL PLAYWRIGHT E2E CHECKS PASSED (AC-4, AC-5, AC-6)');
+    console.log('\nALL PLAYWRIGHT E2E CHECKS PASSED (AC-4, AC-5 — Desktop, iPad Portrait, iPhone Mobile)');
   } finally {
     if (browser) {
       await browser.close();
@@ -530,6 +733,9 @@ async function main() {
     await new Promise((r) => setTimeout(r, 300));
     if (fs.existsSync(FIXTURE_PATH)) {
       fs.unlinkSync(FIXTURE_PATH);
+    }
+    if (fs.existsSync(NO_NORMAL_FIXTURE_PATH)) {
+      fs.unlinkSync(NO_NORMAL_FIXTURE_PATH);
     }
     if (previewStderr.trim()) {
       console.log(`Preview stderr:\n${previewStderr.trim()}`);
